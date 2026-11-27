@@ -1,0 +1,75 @@
+# The two sandbox partners and the message broker.
+#
+# Every value below can be overridden from your shell or a .env file next to this file. The
+# credentials are fixed sandbox values, not secrets; they are documented in docs/providers/.
+#
+#   NorthBank  http://localhost:8081  (http://northbank:8081 inside this network)
+#   Pingly     http://localhost:8082  (http://pingly:8082 inside this network)
+#   Redpanda   Kafka API on localhost:19092 (redpanda:9092 inside this network)
+
+x-provider: &provider
+  build: ./providers
+  image: challenge-providers:local
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+
+services:
+  northbank:
+    <<: *provider
+    environment:
+      PROVIDER: northbank
+      NORTHBANK_CLIENT_ID: ${NORTHBANK_CLIENT_ID:-sandbox-client}
+      NORTHBANK_CLIENT_SECRET: ${NORTHBANK_CLIENT_SECRET:-sandbox-client-secret}
+      NORTHBANK_WEBHOOK_SECRET: ${NORTHBANK_WEBHOOK_SECRET:-sandbox-webhook-secret}
+      # Where NorthBank sends payout webhooks. Point it at your service, for example
+      # http://<your-service>:<port>/<path> inside this network.
+      NORTHBANK_WEBHOOK_URL: ${NORTHBANK_WEBHOOK_URL:-http://host.docker.internal:9081/webhooks/northbank}
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  pingly:
+    <<: *provider
+    environment:
+      PROVIDER: pingly
+      PINGLY_API_KEY: ${PINGLY_API_KEY:-sandbox-api-key}
+      # Sent as "Authorization: Bearer <token>" on every delivery receipt. Receipts go to the
+      # callback_url of each message.
+      PINGLY_CALLBACK_TOKEN: ${PINGLY_CALLBACK_TOKEN:-sandbox-callback-token}
+    ports:
+      - "8082:8082"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  redpanda:
+    image: redpandadata/redpanda:v24.2.7
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=1G
+      - --default-log-level=warn
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+    ports:
+      - "19092:19092"
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true' || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # ---------------------------------------------------------------------------------------------
+  # Your services go below this line.
+  #
+  # Partners reach your services by service name inside this network. If you run a service on
+  # your machine instead, partners reach it at http://host.docker.internal:<port>.
+  # ---------------------------------------------------------------------------------------------

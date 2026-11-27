@@ -1,0 +1,499 @@
+openapi: 3.1.0
+info:
+  title: Pingly Messaging API (sandbox)
+  version: 1.0.0
+  description: |
+    Send templated SMS and WhatsApp messages. Sending is asynchronous: `POST /messages` answers
+    `202 queued`, and a delivery receipt arrives later at the `callback_url` of the message.
+
+    There is no idempotency: every accepted request sends one more message.
+
+    Sandbox timeline: the receipt is produced about 2 seconds after the message is accepted.
+    A number ending in `9999` is unreachable and gets `undeliverable` with reason
+    `NUMBER_UNREACHABLE`; every other number gets `delivered`.
+
+    Receipts are authenticated with `Authorization: Bearer <callback token>`. Delivery is at
+    least once. A receipt answered with a non-2xx status, not answered, or answered after more
+    than 5 seconds is retried 1, 2, 4, 8 and 16 seconds after the failed attempt, then dropped
+    (6 attempts in total).
+
+    Rate limit: 10 requests per second per API key, counted in one-second windows. Over the
+    limit the answer is `429` with `Retry-After` in seconds.
+
+    Sandbox credentials (fixed, not secret): API key `sandbox-api-key`, callback token
+    `sandbox-callback-token`.
+
+    Errors have the shape `{"errors": [{"code", "detail", "field"?}]}`.
+servers:
+  - url: http://localhost:8082
+    description: From your machine
+  - url: http://pingly:8082
+    description: From a container in the compose network
+security:
+  - apiKey: []
+
+paths:
+  /messages:
+    post:
+      operationId: sendMessage
+      summary: Send a message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MessageRequest" }
+            example:
+              to: "+5016100001"
+              channel: sms
+              template: loan_disbursed
+              variables: { loan_id: loan-7f3a, name: Ana }
+              callback_url: http://host.docker.internal:9081/receipts
+      responses:
+        "202":
+          description: Queued. The receipt arrives at `callback_url`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message_id, status]
+                properties:
+                  message_id: { type: string }
+                  status: { type: string, const: queued }
+              example: { message_id: msg_a493f450db7349fc, status: queued }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422":
+          description: The body is not valid JSON or a field is invalid; one error per field
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Errors" }
+              example:
+                errors:
+                  - { code: invalid_field, field: to, detail: "E.164 phone number, such as +5016100001" }
+                  - { code: invalid_field, field: template, detail: "one of loan_disbursed, loan_disbursement_failed" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+      callbacks:
+        deliveryReceipt:
+          "{$request.body#/callback_url}":
+            post:
+              summary: The message was delivered, or cannot be
+              description: |
+                Check the `Authorization` header before trusting the receipt. Answer with any 2xx
+                within 5 seconds, or it is retried. Duplicates are identical.
+              parameters:
+                - name: Authorization
+                  in: header
+                  required: true
+                  schema: { type: string }
+                  example: Bearer sandbox-callback-token
+              requestBody:
+                required: true
+                content:
+                  application/json:
+                    schema: { $ref: "#/components/schemas/Receipt" }
+                    examples:
+                      delivered:
+                        value: { message_id: msg_a493f450db7349fc, status: delivered, occurred_at: "2026-11-27T23:52:52.172Z" }
+                      undeliverable:
+                        value:
+                          message_id: msg_c0af63d2ad664a64
+                          status: undeliverable
+                          reason: NUMBER_UNREACHABLE
+                          occurred_at: "2026-11-27T23:52:52.193Z"
+              responses:
+                "2XX": { description: "Received. Any other answer, or none within 5 seconds, is retried." }
+
+  /messages/{message_id}:
+    get:
+      operationId: getMessage
+      summary: Get a message
+      parameters:
+        - { name: message_id, in: path, required: true, schema: { type: string }, example: msg_a493f450db7349fc }
+      responses:
+        "200":
+          description: The message as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Message" }
+              example:
+                message_id: msg_a493f450db7349fc
+                to: "+5016100001"
+                channel: sms
+                template: loan_disbursed
+                variables: { loan_id: loan-7f3a, name: Ana }
+                callback_url: http://host.docker.internal:9081/receipts
+                status: delivered
+                reason: null
+                created_at: "2026-11-27T23:52:50.170Z"
+                updated_at: "2026-11-27T23:52:52.172Z"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: No message with this id
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Errors" }
+              example: { errors: [{ code: not_found, detail: No message with this id }] }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /health:
+    get:
+      operationId: getHealth
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          description: The service is up
+          content:
+            application/json:
+              example: { status: ok }
+
+  /_sandbox/requests:
+    get:
+      operationId: listSandboxRequests
+      tags: [sandbox]
+      summary: Every API request received since the last reset
+      description: '`/health` and `/_sandbox/*` are not recorded.'
+      security: []
+      responses:
+        "200":
+          description: Requests, oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/RequestLogEntry" } }
+              example:
+                data:
+                  - id: 1
+                    at: "2026-11-27T23:52:50.170Z"
+                    method: POST
+                    path: /messages
+                    headers: { x-api-key: sandbox-api-key, content-type: application/json }
+                    body:
+                      to: "+5016100001"
+                      channel: sms
+                      template: loan_disbursed
+                      variables: { loan_id: loan-7f3a, name: Ana }
+                      callback_url: http://host.docker.internal:9081/receipts
+                    status: 202
+                    created_id: msg_a493f450db7349fc
+
+  /_sandbox/callbacks:
+    get:
+      operationId: listSandboxCallbacks
+      tags: [sandbox]
+      summary: Every receipt produced since the last reset, with each delivery attempt
+      security: []
+      responses:
+        "200":
+          description: Receipts, oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/CallbackRecord" } }
+              example:
+                data:
+                  - id: 1
+                    target: http://host.docker.internal:9081/receipts
+                    body: { message_id: msg_a493f450db7349fc, status: delivered, occurred_at: "2026-11-27T23:52:52.172Z" }
+                    forged: false
+                    state: delivered
+                    attempts:
+                      - at: "2026-11-27T23:52:52.174Z"
+                        status: 200
+                        duration_ms: 7
+                        headers: { Authorization: Bearer sandbox-callback-token }
+                  - id: 3
+                    target: http://host.docker.internal:9099/receipts
+                    body: { message_id: msg_8cf7a0fd5deb42d2, status: delivered, occurred_at: "2026-11-27T23:53:06.132Z" }
+                    forged: false
+                    state: retrying
+                    attempts:
+                      - { at: "2026-11-27T23:53:06.133Z", status: null, error: ECONNREFUSED, duration_ms: 3, headers: { Authorization: Bearer sandbox-callback-token } }
+                      - { at: "2026-11-27T23:53:07.136Z", status: null, error: ECONNREFUSED, duration_ms: 5, headers: { Authorization: Bearer sandbox-callback-token } }
+
+  /_sandbox/reset:
+    post:
+      operationId: resetSandbox
+      tags: [sandbox]
+      summary: Back to a fresh start
+      description: Clears messages, the rate-limit window, both logs and all faults, and cancels every receipt not yet sent.
+      security: []
+      responses:
+        "204": { description: Reset done }
+
+  /_sandbox/faults:
+    get:
+      operationId: listFaults
+      tags: [sandbox]
+      summary: The faults armed now
+      security: []
+      responses:
+        "200":
+          description: Armed faults
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/ArmedFault" } }
+              example:
+                data:
+                  - { id: flt_611b36c4, kind: rate_limit, armed_at: "2026-11-27T23:52:50.208Z", count: 1, retry_after_s: 2 }
+    post:
+      operationId: armFault
+      tags: [sandbox]
+      summary: Arm a fault
+      description: |
+        One fault per kind: arming a kind again replaces it. A fault stays armed until it is
+        used up, its duration ends, `DELETE /_sandbox/faults` or a reset.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Fault" }
+            example: { kind: rate_limit, count: 1, retry_after_s: 2 }
+      responses:
+        "201":
+          description: Armed. The answer shows the fault with its defaults filled in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ArmedFault" }
+              example: { id: flt_611b36c4, kind: rate_limit, armed_at: "2026-11-27T23:52:50.208Z", count: 1, retry_after_s: 2 }
+        "422":
+          description: Unknown kind or invalid parameter
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Errors" }
+              example:
+                errors:
+                  - code: validation_error
+                    detail: kind must be one of outage, error_rate, latency, drop_response, callback_duplicate, callback_delay, callback_reorder, callback_drop, callback_forged, rate_limit
+    delete:
+      operationId: clearFaults
+      tags: [sandbox]
+      summary: Disarm every fault
+      security: []
+      responses:
+        "204": { description: No fault armed }
+
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+
+  responses:
+    Unauthorized:
+      description: Missing or wrong X-Api-Key
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Errors" }
+          example: { errors: [{ code: unauthorized, detail: Missing or invalid X-Api-Key }] }
+    TooManyRequests:
+      description: Rate limited; nothing was sent
+      headers:
+        Retry-After:
+          description: Seconds to wait before trying again
+          schema: { type: integer }
+          example: 2
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Errors" }
+          example: { errors: [{ code: rate_limited, detail: "Too many requests, retry after 2 s" }] }
+    InternalError:
+      description: Something failed on Pingly's side; nothing was sent
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Errors" }
+          example: { errors: [{ code: internal_error, detail: Something went wrong on our side }] }
+    Unavailable:
+      description: Pingly is down; nothing was sent
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Errors" }
+          example: { errors: [{ code: service_unavailable, detail: The service is temporarily unavailable }] }
+
+  schemas:
+    Errors:
+      type: object
+      required: [errors]
+      properties:
+        errors:
+          type: array
+          items:
+            type: object
+            required: [code, detail]
+            properties:
+              code:
+                type: string
+                enum: [unauthorized, invalid_body, invalid_field, not_found, rate_limited, internal_error, service_unavailable, validation_error]
+              field: { type: string }
+              detail: { type: string }
+
+    MessageRequest:
+      type: object
+      required: [to, channel, template, variables, callback_url]
+      properties:
+        to: { type: string, pattern: '^\+[1-9]\d{6,14}$', description: E.164 phone number }
+        channel: { type: string, enum: [sms, whatsapp] }
+        template: { type: string, enum: [loan_disbursed, loan_disbursement_failed] }
+        variables:
+          type: object
+          additionalProperties: { type: string }
+          description: Values for the template. Pingly keeps them as sent.
+        callback_url: { type: string, format: uri, description: Where the delivery receipt is sent (http or https) }
+
+    Message:
+      type: object
+      required: [message_id, to, channel, template, variables, callback_url, status, reason, created_at, updated_at]
+      properties:
+        message_id: { type: string }
+        to: { type: string }
+        channel: { type: string }
+        template: { type: string }
+        variables: { type: object, additionalProperties: { type: string } }
+        callback_url: { type: string }
+        status: { type: string, enum: [queued, delivered, undeliverable] }
+        reason: { type: [string, "null"], enum: [NUMBER_UNREACHABLE, null] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Receipt:
+      type: object
+      required: [message_id, status, occurred_at]
+      properties:
+        message_id: { type: string }
+        status: { type: string, enum: [delivered, undeliverable] }
+        reason: { type: string, description: Only when undeliverable, enum: [NUMBER_UNREACHABLE] }
+        occurred_at: { type: string, format: date-time }
+
+    RequestLogEntry:
+      type: object
+      properties:
+        id: { type: integer }
+        at: { type: string, format: date-time }
+        method: { type: string }
+        path: { type: string, description: Path and query string }
+        headers:
+          type: object
+          description: Only idempotency-key, authorization, x-api-key and content-type, when sent
+          additionalProperties: { type: string }
+        body: { description: "Parsed JSON body, the raw text otherwise, null when empty" }
+        status: { type: [integer, "null"], description: Status sent back; null when no answer was sent }
+        created_id: { type: [string, "null"], description: Id of the message this request created }
+
+    CallbackRecord:
+      type: object
+      properties:
+        id: { type: integer }
+        target: { type: string }
+        body: { $ref: "#/components/schemas/Receipt" }
+        forged: { type: boolean, description: Sent by the callback_forged fault }
+        state: { type: string, enum: [scheduled, held, retrying, delivered, failed, dropped] }
+        attempts:
+          type: array
+          items:
+            type: object
+            properties:
+              at: { type: string, format: date-time }
+              status: { type: [integer, "null"], description: Response status; null when no answer }
+              error: { type: string, description: 'Why there was no answer, for example "timeout" or "ECONNREFUSED"' }
+              duration_ms: { type: integer }
+              headers: { type: object, description: The Authorization header sent, additionalProperties: { type: string } }
+
+    Fault:
+      description: |
+        `outage`, `error_rate` and `latency` act on every API call. `drop_response` and
+        `rate_limit` act on `POST /messages`. The `callback_*` faults act on receipts produced
+        while they are armed. `/health` and `/_sandbox/*` are never affected.
+      oneOf:
+        - title: outage
+          description: Every call fails for `duration_ms`. `503` answers at once; `hang` answers nothing and closes the connection when the outage ends. Nothing is processed.
+          type: object
+          required: [kind, duration_ms]
+          properties:
+            kind: { const: outage }
+            duration_ms: { type: integer, minimum: 1 }
+            mode: { type: string, enum: ["503", hang], default: "503" }
+        - title: error_rate
+          description: Each call fails with `500` with probability `rate`, without being processed. The same `seed` fails the same calls in the same order.
+          type: object
+          required: [kind, rate]
+          properties:
+            kind: { const: error_rate }
+            rate: { type: number, exclusiveMinimum: 0, maximum: 1 }
+            seed: { type: integer, minimum: 0, default: 1 }
+        - title: latency
+          description: Every call is answered `ms` later.
+          type: object
+          required: [kind, ms]
+          properties:
+            kind: { const: latency }
+            ms: { type: integer, minimum: 1 }
+        - title: drop_response
+          description: The next `count` accepted `POST /messages` send their message and the connection is closed with no answer.
+          type: object
+          required: [kind]
+          properties:
+            kind: { const: drop_response }
+            count: { type: integer, minimum: 1, default: 1 }
+        - title: callback_duplicate
+          description: Every receipt is delivered `copies` times, each copy with its own retries.
+          type: object
+          required: [kind]
+          properties:
+            kind: { const: callback_duplicate }
+            copies: { type: integer, minimum: 2, default: 2 }
+        - title: callback_delay
+          description: Every receipt is sent `ms` later than usual.
+          type: object
+          required: [kind, ms]
+          properties:
+            kind: { const: callback_delay }
+            ms: { type: integer, minimum: 1 }
+        - title: callback_reorder
+          description: Receipts are held; `window_ms` after the first one is held, all held receipts are sent newest first.
+          type: object
+          required: [kind]
+          properties:
+            kind: { const: callback_reorder }
+            window_ms: { type: integer, minimum: 1, default: 5000 }
+        - title: callback_drop
+          description: Receipts are never sent. They appear in the callback log with state `dropped`.
+          type: object
+          required: [kind]
+          properties:
+            kind: { const: callback_drop }
+        - title: callback_forged
+          description: The next message sent also gets one extra receipt, sent right after the send answer, with a wrong bearer token, claiming the opposite outcome (`undeliverable` for a message that will be delivered, `delivered` for one that will not). It is sent once, with no retry.
+          type: object
+          required: [kind]
+          properties:
+            kind: { const: callback_forged }
+        - title: rate_limit
+          description: The next `count` authenticated `POST /messages` get `429` with `Retry-After` set to `retry_after_s`. Nothing is sent.
+          type: object
+          required: [kind]
+          properties:
+            kind: { const: rate_limit }
+            count: { type: integer, minimum: 1, default: 1 }
+            retry_after_s: { type: integer, minimum: 1, default: 2 }
+
+    ArmedFault:
+      type: object
+      required: [id, kind, armed_at]
+      properties:
+        id: { type: string }
+        kind: { type: string }
+        armed_at: { type: string, format: date-time }
+      additionalProperties: true
+      description: The fault as armed, with every parameter and its default. `count` shows what is left.
