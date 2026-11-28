@@ -42,7 +42,7 @@ Both partners expose the same controls, described field by field in the OpenAPI 
 |---|---|
 | `GET /_sandbox/requests` | Every API request received: method, path, selected headers, body, time, status, id created |
 | `GET /_sandbox/callbacks` | Every callback produced: target, body, state, each attempt with its response code |
-| `POST /_sandbox/reset` | Back to a fresh start: objects, keys, tokens, logs, faults, pending callbacks |
+| `POST /_sandbox/reset` | Back to a fresh start: objects, keys, tokens, logs, faults, pending callbacks; a call still held by `latency` gets `503` |
 | `GET`, `POST`, `DELETE /_sandbox/faults` | List, arm, clear faults |
 
 Fault kinds: `outage`, `error_rate`, `latency`, `drop_response`, `callback_duplicate`,

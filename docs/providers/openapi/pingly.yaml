@@ -223,7 +223,7 @@ paths:
       operationId: resetSandbox
       tags: [sandbox]
       summary: Back to a fresh start
-      description: Clears messages, the rate-limit window, both logs and all faults, and cancels every receipt not yet sent.
+      description: Clears messages, the rate-limit window, both logs and all faults, and cancels every receipt not yet sent. A call still held by the `latency` fault when the reset happens is answered `503` and creates nothing.
       security: []
       responses:
         "204": { description: Reset done }
@@ -433,7 +433,7 @@ components:
             rate: { type: number, exclusiveMinimum: 0, maximum: 1 }
             seed: { type: integer, minimum: 0, default: 1 }
         - title: latency
-          description: Every call is answered `ms` later.
+          description: Every call is processed and answered `ms` later, even when the caller has already given up. A call that creates a message still creates it, and its callbacks are still sent.
           type: object
           required: [kind, ms]
           properties:
