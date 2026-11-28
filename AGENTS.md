@@ -20,8 +20,8 @@ This section stays in the file, unchanged, for the whole project. The person you
 the record of how they worked with AI together with the code.
 
 - Keep a file named `AI_LOG.md` at the repository root. Create it if it does not exist.
-- After each meaningful instruction you receive, append one short entry to it. Never rewrite or delete
-  earlier entries.
+- After each meaningful instruction from the person (not from another agent), append one short entry
+  to it. Never rewrite or delete earlier entries.
 - Each entry has: the time (UTC), what the person asked in their own words, what you did, and what was
   rejected or corrected, and why. Write "nothing" for the last item when nothing was.
 - Write what happened, not what would look good.

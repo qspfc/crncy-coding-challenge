@@ -27,10 +27,12 @@ It copies what it finds for Claude Code and Codex CLI, and prints the steps for 
 - **Codex CLI** keeps its state under `CODEX_HOME` (default `~/.codex`). The script reads the
   `sessions/` folder there and keeps the sessions that ran in this repository. That folder layout
   is not described in the Codex documentation; it is what recent versions write.
-- **Other tools** (Cursor, Copilot Chat, ChatGPT, Claude on the web): use the tool's export option
-  and save the result in `raw/`. VS Code can export a chat as JSON; ChatGPT and Claude on the web
-  export your account data from their settings. Where you cannot find an export option, check your
-  tool's documentation or copy the conversation into a text file.
+- **Other tools** (Cursor, Copilot Chat, ChatGPT, Claude on the web): save the conversations about
+  this challenge in `raw/`, with the tool's export option or by copying each conversation into a text
+  file. VS Code can export a chat as JSON. ChatGPT and Claude on the web can also export your account
+  data from their settings, but that export holds every conversation you have ever had: if you use
+  it, keep only the conversations about this challenge. Where you cannot find an export option, check
+  your tool's documentation or copy the conversation into a text file.
 
 If a tool of yours exports nothing, say so in one line at the bottom of this file.
 
@@ -39,5 +41,6 @@ If a tool of yours exports nothing, say so in one line at the bottom of this fil
 - Work on this challenge in its own sessions, and start a fresh session for it, so unrelated work
   stays out of the record. Run the script from this repository only.
 - Before committing, read what was collected and remove any secret (keys, tokens, passwords).
-  Removing a secret is fine. Removing messages, sessions or whole files is not.
+  Removing a secret is fine. Removing messages, sessions or files about this challenge is not.
+  Running the script again replaces the copies you edited, so check again after your last run.
 - The hook only sees prompts typed in Claude Code. The transcripts are the fuller record.
