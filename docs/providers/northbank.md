@@ -277,7 +277,8 @@ first:
 ### Reset
 
 `POST /_sandbox/reset` answers `204` and returns the sandbox to a fresh start: payouts, idempotency
-keys, tokens, logs, faults and pending webhooks are all cleared. Get a new token after a reset.
+keys, tokens, logs, faults and pending webhooks are all cleared. Get a new token after a reset. A call
+still held by the `latency` fault when the reset happens is answered `503` and creates nothing.
 
 ### Faults
 
@@ -294,11 +295,11 @@ parameter answers `422` with code `validation_error`.
 |---|---|---|
 | `outage` | `duration_ms` (required), `mode`: `503` (default) or `hang` | Every API call fails for `duration_ms` after arming. `503` answers at once; `hang` answers nothing and closes the connection when the outage ends. Nothing is processed |
 | `error_rate` | `rate` (required, above 0 and up to 1), `seed` (default 1) | Each API call fails with `500` with probability `rate`, without being processed. The same `seed` fails the same calls in the same order |
-| `latency` | `ms` (required) | Every API call is answered `ms` later |
+| `latency` | `ms` (required) | Every API call is processed and answered `ms` later, even when the caller has already given up: a call that creates a payout still creates it, and its webhooks are still sent |
 | `drop_response` | `count` (default 1) | The next `count` accepted `POST /v1/payouts` are processed (a new payout, or the replay of an `Idempotency-Key`) and the connection is closed with no answer |
 | `callback_duplicate` | `copies` (default 2, at least 2) | Every webhook is delivered `copies` times, each copy with its own retries |
 | `callback_delay` | `ms` (required) | Every webhook is sent `ms` later than usual |
-| `callback_reorder` | `window_ms` (default 5000) | Webhooks are held; `window_ms` after the first one is held, all held webhooks are sent newest first. With the default window, a payout's `payout.settled` arrives before its `payout.processing` |
+| `callback_reorder` | `window_ms` (default 5000) | Webhooks are held; `window_ms` after the first one is held, all held webhooks are sent newest first. For example, for a single payout to a 3-second account with the default window, its `payout.settled` arrives before its `payout.processing` |
 | `callback_drop` | none | Webhooks are never sent; they appear in the callback log as `dropped` |
 | `callback_forged` | none | The next payout created also gets one extra webhook, sent right after the create answer, with a wrong signature and claiming the opposite final state. It is sent once, with no retry |
 | `token_expire` | none | Every token issued so far expires at once. Nothing stays armed; new tokens work as usual |
