@@ -162,7 +162,11 @@ less.
 
 ### Capturing your sessions
 
-_To be added: how to collect your sessions into `ai-sessions/`._
+Run `sh scripts/collect-ai-sessions.sh` after each working session and before you hand in. It copies
+your Claude Code and Codex CLI transcripts into `ai-sessions/raw/` and lists the steps for other tools.
+If you use Claude Code, `.claude/settings.json` also records each prompt in `ai-sessions/prompts.jsonl`.
+Read what was collected and remove any secret before you commit, but do not remove content.
+[`ai-sessions/README.md`](ai-sessions/README.md) has the details.
 
 ## Time
 
