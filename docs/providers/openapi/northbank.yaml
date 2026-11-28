@@ -1,0 +1,665 @@
+openapi: 3.1.0
+info:
+  title: NorthBank Payouts API (sandbox)
+  version: 1.0.0
+  description: |
+    Send money to a beneficiary's bank account. Payouts are asynchronous: `POST /v1/payouts`
+    answers `202` with a `PENDING` payout, and the result arrives later as a signed webhook.
+
+    Sandbox timeline: a payout moves to `PROCESSING` about 1 second after it is accepted and
+    reaches its final state about 3 seconds after it is accepted. The outcome depends on the last
+    four digits of `beneficiary.account_number`:
+
+    | Account ends with | Outcome |
+    |---|---|
+    | `0001` | `SETTLED` |
+    | `0002` | `FAILED`, `failure_reason` `INSUFFICIENT_FUNDS` |
+    | `0003` | `FAILED`, `failure_reason` `ACCOUNT_CLOSED` |
+    | `0004` | `SETTLED` after about 20 seconds |
+    | anything else | `SETTLED` |
+
+    Webhooks go to the URL configured in `NORTHBANK_WEBHOOK_URL`. Delivery is at least once and
+    unordered. A webhook answered with a non-2xx status, not answered, or answered after more
+    than 5 seconds is retried 1, 2, 4, 8 and 16 seconds after the failed attempt, then dropped
+    (6 attempts in total). Every attempt is signed again with a fresh timestamp.
+
+    Sandbox credentials (fixed, not secret): client id `sandbox-client`, client secret
+    `sandbox-client-secret`, webhook signing secret `sandbox-webhook-secret`.
+
+    Money is always in minor units (cents): `125000` is 1,250.00.
+servers:
+  - url: http://localhost:8081
+    description: From your machine
+  - url: http://northbank:8081
+    description: From a container in the compose network
+security:
+  - clientCredentials: []
+
+paths:
+  /oauth/token:
+    post:
+      operationId: createToken
+      summary: Get an access token (OAuth 2.0 client credentials)
+      description: |
+        Send the client id and secret in the form body or as HTTP Basic authentication.
+        The token lives 300 seconds. An expired or unknown token gets `401 invalid_token`;
+        ask for a new one.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type]
+              properties:
+                grant_type: { type: string, const: client_credentials }
+                client_id: { type: string, examples: [sandbox-client] }
+                client_secret: { type: string, examples: [sandbox-client-secret] }
+      responses:
+        "200":
+          description: Token issued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Token" }
+              example:
+                access_token: e3beabaf50624b31f143c24fbb8ab4c14761e706157ee946
+                token_type: Bearer
+                expires_in: 300
+        "400":
+          description: '`grant_type` is not `client_credentials`'
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OAuthError" }
+              example: { error: unsupported_grant_type, error_description: grant_type must be client_credentials }
+        "401":
+          description: Unknown client or wrong secret
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OAuthError" }
+              example: { error: invalid_client, error_description: Unknown client or wrong secret }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/payouts:
+    post:
+      operationId: createPayout
+      summary: Create a payout
+      description: |
+        Send an `Idempotency-Key` to make retries safe. A request with a key already used and the
+        same body gets the first response again, and no new payout is created. The same key with a
+        different body gets `409`. Keys are kept until the sandbox is reset. Without the header,
+        every accepted request creates a new payout.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string }
+          example: loan-7f3a
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PayoutRequest" }
+            example:
+              reference: loan-7f3a
+              amount_minor: 125000
+              currency: BZD
+              beneficiary: { name: Ana Example, account_number: "4000100001", bank_code: NBZ }
+      responses:
+        "202":
+          description: Accepted. The result arrives by webhook.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payout" }
+              example:
+                id: po_830c1321d16c4b5d
+                reference: loan-7f3a
+                amount_minor: 125000
+                currency: BZD
+                beneficiary: { name: Ana Example, account_number: "4000100001", bank_code: NBZ }
+                status: PENDING
+                failure_reason: null
+                created_at: "2026-11-27T23:52:50.115Z"
+                updated_at: "2026-11-27T23:52:50.115Z"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409":
+          description: The Idempotency-Key was already used with a different body
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                error: { code: idempotency_key_reused, message: This Idempotency-Key was already used with a different body }
+        "422":
+          description: The body is not valid JSON or a field is invalid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                error:
+                  code: validation_error
+                  message: The payout request is invalid
+                  details:
+                    - { field: amount_minor, issue: "required, positive integer in minor units" }
+                    - { field: beneficiary.account_number, issue: "required, non-empty string" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    get:
+      operationId: listPayouts
+      summary: List payouts, optionally by reference
+      parameters:
+        - name: reference
+          in: query
+          required: false
+          schema: { type: string }
+          example: loan-7f3a
+      responses:
+        "200":
+          description: Payouts, oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Payout" } }
+              example:
+                data:
+                  - id: po_830c1321d16c4b5d
+                    reference: loan-7f3a
+                    amount_minor: 125000
+                    currency: BZD
+                    beneficiary: { name: Ana Example, account_number: "4000100001", bank_code: NBZ }
+                    status: SETTLED
+                    failure_reason: null
+                    created_at: "2026-11-27T23:52:50.115Z"
+                    updated_at: "2026-11-27T23:52:53.116Z"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/payouts/{id}:
+    get:
+      operationId: getPayout
+      summary: Get a payout
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, example: po_830c1321d16c4b5d }
+      responses:
+        "200":
+          description: The payout as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payout" }
+              example:
+                id: po_830c1321d16c4b5d
+                reference: loan-7f3a
+                amount_minor: 125000
+                currency: BZD
+                beneficiary: { name: Ana Example, account_number: "4000100001", bank_code: NBZ }
+                status: SETTLED
+                failure_reason: null
+                created_at: "2026-11-27T23:52:50.115Z"
+                updated_at: "2026-11-27T23:52:53.116Z"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: No payout with this id
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: not_found, message: No payout with this id } }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /health:
+    get:
+      operationId: getHealth
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          description: The service is up
+          content:
+            application/json:
+              example: { status: ok }
+
+  /_sandbox/requests:
+    get:
+      operationId: listSandboxRequests
+      tags: [sandbox]
+      summary: Every API request received since the last reset
+      description: '`/health` and `/_sandbox/*` are not recorded.'
+      security: []
+      responses:
+        "200":
+          description: Requests, oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/RequestLogEntry" } }
+              example:
+                data:
+                  - id: 3
+                    at: "2026-11-27T23:52:50.115Z"
+                    method: POST
+                    path: /v1/payouts
+                    headers:
+                      idempotency-key: loan-7f3a
+                      authorization: Bearer e3beabaf50624b31f143c24fbb8ab4c14761e706157ee946
+                      content-type: application/json
+                    body:
+                      reference: loan-7f3a
+                      amount_minor: 125000
+                      currency: BZD
+                      beneficiary: { name: Ana Example, account_number: "4000100001", bank_code: NBZ }
+                    status: 202
+                    created_id: po_830c1321d16c4b5d
+
+  /_sandbox/callbacks:
+    get:
+      operationId: listSandboxCallbacks
+      tags: [sandbox]
+      summary: Every webhook produced since the last reset, with each delivery attempt
+      security: []
+      responses:
+        "200":
+          description: Webhooks, oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/CallbackRecord" } }
+              example:
+                data:
+                  - id: 1
+                    target: http://host.docker.internal:9081/webhooks/northbank
+                    body:
+                      id: evt_8a69e70084ed4136
+                      type: payout.processing
+                      created_at: "2026-11-27T23:52:51.116Z"
+                      data:
+                        payout:
+                          id: po_830c1321d16c4b5d
+                          reference: loan-7f3a
+                          amount_minor: 125000
+                          currency: BZD
+                          beneficiary: { name: Ana Example, account_number: "4000100001", bank_code: NBZ }
+                          status: PROCESSING
+                          failure_reason: null
+                          created_at: "2026-11-27T23:52:50.115Z"
+                          updated_at: "2026-11-27T23:52:51.116Z"
+                    forged: false
+                    state: delivered
+                    attempts:
+                      - at: "2026-11-27T23:52:51.118Z"
+                        status: 200
+                        duration_ms: 8
+                        headers:
+                          X-NorthBank-Signature: t=1795823571,v1=25c7519df61ece347659b301886ccbe8c4d85bfee075d53b61be61c2c8385d4d
+
+  /_sandbox/reset:
+    post:
+      operationId: resetSandbox
+      tags: [sandbox]
+      summary: Back to a fresh start
+      description: |
+        Clears payouts, idempotency keys, issued tokens, both logs and all faults, and cancels
+        every webhook not yet sent. A call still held by the `latency` fault when the reset happens
+        is answered `503` and creates nothing.
+      security: []
+      responses:
+        "204": { description: Reset done }
+
+  /_sandbox/faults:
+    get:
+      operationId: listFaults
+      tags: [sandbox]
+      summary: The faults armed now
+      security: []
+      responses:
+        "200":
+          description: Armed faults
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/ArmedFault" } }
+              example:
+                data:
+                  - { id: flt_9713c198, kind: outage, armed_at: "2026-11-27T23:52:50.217Z", duration_ms: 20000, mode: "503" }
+    post:
+      operationId: armFault
+      tags: [sandbox]
+      summary: Arm a fault
+      description: |
+        One fault per kind: arming a kind again replaces it. A fault stays armed until it is
+        used up, its duration ends, `DELETE /_sandbox/faults` or a reset.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Fault" }
+            example: { kind: outage, duration_ms: 20000, mode: "503" }
+      responses:
+        "201":
+          description: Armed. The answer shows the fault with its defaults filled in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ArmedFault" }
+              example: { id: flt_9713c198, kind: outage, armed_at: "2026-11-27T23:52:50.217Z", duration_ms: 20000, mode: "503" }
+        "422":
+          description: Unknown kind or invalid parameter
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                error:
+                  code: validation_error
+                  message: kind must be one of outage, error_rate, latency, drop_response, callback_duplicate, callback_delay, callback_reorder, callback_drop, callback_forged, token_expire
+    delete:
+      operationId: clearFaults
+      tags: [sandbox]
+      summary: Disarm every fault
+      security: []
+      responses:
+        "204": { description: No fault armed }
+
+webhooks:
+  payoutEvent:
+    post:
+      operationId: payoutEvent
+      summary: A payout changed state
+      description: |
+        Sent to `NORTHBANK_WEBHOOK_URL` after the payout moves to `PROCESSING`, `SETTLED` or
+        `FAILED`. Answer with any 2xx within 5 seconds, or it is retried. Duplicates carry the
+        same `id`.
+
+        Verify every webhook before trusting it:
+        1. Split `X-NorthBank-Signature` (`t=<unix seconds>,v1=<hex>`) into `t` and `v1`.
+        2. Compute `hex(HMAC-SHA256(signing secret, t + "." + raw request body))` over the body
+           bytes exactly as received.
+        3. Compare with `v1` in constant time.
+
+        ```sh
+        printf '%s.%s' "$t" "$raw_body" | openssl dgst -sha256 -hmac "$NORTHBANK_WEBHOOK_SECRET"
+        ```
+      parameters:
+        - name: X-NorthBank-Signature
+          in: header
+          required: true
+          schema: { type: string, pattern: '^t=\d+,v1=[0-9a-f]{64}$' }
+          example: t=1795823573,v1=defd4e0e20bf6b7b543e17a0e40e34c43c86cfb87a010ace089d04a22b32767f
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebhookEvent" }
+            examples:
+              processing:
+                value:
+                  id: evt_8a69e70084ed4136
+                  type: payout.processing
+                  created_at: "2026-11-27T23:52:51.116Z"
+                  data:
+                    payout:
+                      id: po_830c1321d16c4b5d
+                      reference: loan-7f3a
+                      amount_minor: 125000
+                      currency: BZD
+                      beneficiary: { name: Ana Example, account_number: "4000100001", bank_code: NBZ }
+                      status: PROCESSING
+                      failure_reason: null
+                      created_at: "2026-11-27T23:52:50.115Z"
+                      updated_at: "2026-11-27T23:52:51.116Z"
+              settled:
+                value:
+                  id: evt_ed705a46720343c6
+                  type: payout.settled
+                  created_at: "2026-11-27T23:52:53.116Z"
+                  data:
+                    payout:
+                      id: po_830c1321d16c4b5d
+                      reference: loan-7f3a
+                      amount_minor: 125000
+                      currency: BZD
+                      beneficiary: { name: Ana Example, account_number: "4000100001", bank_code: NBZ }
+                      status: SETTLED
+                      failure_reason: null
+                      created_at: "2026-11-27T23:52:50.115Z"
+                      updated_at: "2026-11-27T23:52:53.116Z"
+      responses:
+        "2XX": { description: "Received. Any other answer, or none within 5 seconds, is retried." }
+
+components:
+  securitySchemes:
+    clientCredentials:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: /oauth/token
+          scopes: {}
+
+  responses:
+    Unauthorized:
+      description: Missing, unknown or expired access token
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: invalid_token, message: "The access token is missing, unknown or expired" } }
+    InternalError:
+      description: Something failed on NorthBank's side; nothing was created
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: internal_error, message: Something went wrong on our side } }
+    Unavailable:
+      description: NorthBank is down; nothing was created
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: service_unavailable, message: The service is temporarily unavailable } }
+
+  schemas:
+    Token:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, const: Bearer }
+        expires_in: { type: integer, description: "Seconds, always 300" }
+
+    OAuthError:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, enum: [invalid_client, unsupported_grant_type] }
+        error_description: { type: string }
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [invalid_token, validation_error, idempotency_key_reused, not_found, internal_error, service_unavailable]
+            message: { type: string }
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field: { type: string }
+                  issue: { type: string }
+
+    Beneficiary:
+      type: object
+      required: [name, account_number, bank_code]
+      properties:
+        name: { type: string, minLength: 1 }
+        account_number: { type: string, minLength: 1, description: The last four digits choose the sandbox outcome }
+        bank_code: { type: string, minLength: 1 }
+
+    PayoutRequest:
+      type: object
+      required: [reference, amount_minor, currency, beneficiary]
+      properties:
+        reference: { type: string, minLength: 1, maxLength: 64, description: Your identifier for this payout }
+        amount_minor: { type: integer, minimum: 1 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        beneficiary: { $ref: "#/components/schemas/Beneficiary" }
+
+    Payout:
+      type: object
+      required: [id, reference, amount_minor, currency, beneficiary, status, failure_reason, created_at, updated_at]
+      properties:
+        id: { type: string }
+        reference: { type: string }
+        amount_minor: { type: integer }
+        currency: { type: string }
+        beneficiary: { $ref: "#/components/schemas/Beneficiary" }
+        status: { type: string, enum: [PENDING, PROCESSING, SETTLED, FAILED] }
+        failure_reason:
+          type: [string, "null"]
+          enum: [INSUFFICIENT_FUNDS, ACCOUNT_CLOSED, null]
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    WebhookEvent:
+      type: object
+      required: [id, type, created_at, data]
+      properties:
+        id: { type: string, description: Event id. Duplicates and retries keep it. }
+        type: { type: string, enum: [payout.processing, payout.settled, payout.failed] }
+        created_at: { type: string, format: date-time }
+        data:
+          type: object
+          required: [payout]
+          properties:
+            payout: { $ref: "#/components/schemas/Payout" }
+
+    RequestLogEntry:
+      type: object
+      properties:
+        id: { type: integer }
+        at: { type: string, format: date-time }
+        method: { type: string }
+        path: { type: string, description: Path and query string }
+        headers:
+          type: object
+          description: Only idempotency-key, authorization, x-api-key and content-type, when sent
+          additionalProperties: { type: string }
+        body: { description: "Parsed JSON or form body, the raw text otherwise, null when empty" }
+        status: { type: [integer, "null"], description: Status sent back; null when no answer was sent }
+        created_id: { type: [string, "null"], description: Id of the payout this request created }
+
+    CallbackRecord:
+      type: object
+      properties:
+        id: { type: integer }
+        target: { type: string }
+        body: { $ref: "#/components/schemas/WebhookEvent" }
+        forged: { type: boolean, description: Sent by the callback_forged fault }
+        state: { type: string, enum: [scheduled, held, retrying, delivered, failed, dropped] }
+        attempts:
+          type: array
+          items:
+            type: object
+            properties:
+              at: { type: string, format: date-time }
+              status: { type: [integer, "null"], description: Response status; null when no answer }
+              error: { type: string, description: 'Why there was no answer, for example "timeout" or "ECONNREFUSED"' }
+              duration_ms: { type: integer }
+              headers: { type: object, description: The signature header sent, additionalProperties: { type: string } }
+
+    Fault:
+      description: |
+        `outage`, `error_rate` and `latency` act on every API call. `drop_response` acts on
+        `POST /v1/payouts`. The `callback_*` faults act on webhooks produced while they are armed.
+        `/health` and `/_sandbox/*` are never affected.
+      oneOf:
+        - title: outage
+          description: Every call fails for `duration_ms`. `503` answers at once; `hang` answers nothing and closes the connection when the outage ends. Nothing is processed.
+          type: object
+          required: [kind, duration_ms]
+          properties:
+            kind: { const: outage }
+            duration_ms: { type: integer, minimum: 1 }
+            mode: { type: string, enum: ["503", hang], default: "503" }
+        - title: error_rate
+          description: Each call fails with `500` with probability `rate`, without being processed. The same `seed` fails the same calls in the same order.
+          type: object
+          required: [kind, rate]
+          properties:
+            kind: { const: error_rate }
+            rate: { type: number, exclusiveMinimum: 0, maximum: 1 }
+            seed: { type: integer, minimum: 0, default: 1 }
+        - title: latency
+          description: Every call is processed and answered `ms` later, even when the caller has already given up. A call that creates a payout still creates it, and its callbacks are still sent.
+          type: object
+          required: [kind, ms]
+          properties:
+            kind: { const: latency }
+            ms: { type: integer, minimum: 1 }
+        - title: drop_response
+          description: The next `count` accepted `POST /v1/payouts` are processed (a new payout, or the replay of an Idempotency-Key) and the connection is closed with no answer.
+          type: object
+          required: [kind]
+          properties:
+            kind: { const: drop_response }
+            count: { type: integer, minimum: 1, default: 1 }
+        - title: callback_duplicate
+          description: Every webhook is delivered `copies` times, each copy with its own retries.
+          type: object
+          required: [kind]
+          properties:
+            kind: { const: callback_duplicate }
+            copies: { type: integer, minimum: 2, default: 2 }
+        - title: callback_delay
+          description: Every webhook is sent `ms` later than usual.
+          type: object
+          required: [kind, ms]
+          properties:
+            kind: { const: callback_delay }
+            ms: { type: integer, minimum: 1 }
+        - title: callback_reorder
+          description: Webhooks are held; `window_ms` after the first one is held, all held webhooks are sent newest first. With the default window, a payout's `payout.settled` arrives before its `payout.processing`.
+          type: object
+          required: [kind]
+          properties:
+            kind: { const: callback_reorder }
+            window_ms: { type: integer, minimum: 1, default: 5000 }
+        - title: callback_drop
+          description: Webhooks are never sent. They appear in the callback log with state `dropped`.
+          type: object
+          required: [kind]
+          properties:
+            kind: { const: callback_drop }
+        - title: callback_forged
+          description: The next payout created also gets one extra webhook, sent right after the create answer, with a wrong signature, claiming the opposite final state (`payout.failed` for a payout that will settle, `payout.settled` for one that will fail). It is sent once, with no retry.
+          type: object
+          required: [kind]
+          properties:
+            kind: { const: callback_forged }
+        - title: token_expire
+          description: Every token issued so far expires at once. Nothing stays armed; new tokens work as usual.
+          type: object
+          required: [kind]
+          properties:
+            kind: { const: token_expire }
+
+    ArmedFault:
+      type: object
+      required: [id, kind, armed_at]
+      properties:
+        id: { type: string }
+        kind: { type: string }
+        armed_at: { type: string, format: date-time }
+      additionalProperties: true
+      description: The fault as armed, with every parameter and its default. `count` shows what is left.
