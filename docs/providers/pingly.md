@@ -54,7 +54,7 @@ Send the API key in the `X-Api-Key` header on every `/messages` call. A missing 
 | `to` | Required, E.164 phone number such as `+5016100001` | Who gets the message |
 | `channel` | Required, `sms` or `whatsapp` | How it is sent |
 | `template` | Required, `loan_disbursed` or `loan_disbursement_failed` | Which text is sent |
-| `variables` | Required, object whose values are strings | Values for the template. Pingly keeps them as sent |
+| `variables` | Required, object whose values are strings | Values for the template. Pingly does not check them against the template: any string values are accepted and kept as sent |
 | `callback_url` | Required, `http` or `https` URL | Where the delivery receipt for this message goes |
 
 Pingly answers `202 {"message_id": "...", "status": "queued"}` and sends the message.
@@ -129,8 +129,8 @@ Answer with any `2xx` within 5 seconds. Delivery works like this:
 ## Rate limits
 
 Pingly accepts 10 requests per second per API key, counted in one-second windows. Every authenticated
-`/messages` call counts. Over the limit the answer is `429` with a `Retry-After` header in seconds, and
-nothing is sent:
+call to `POST /messages` and `GET /messages/{message_id}` counts, reads included. Over the limit the
+answer is `429` with a `Retry-After` header in seconds, and nothing is sent:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -201,7 +201,8 @@ first:
 ### Reset
 
 `POST /_sandbox/reset` answers `204` and returns the sandbox to a fresh start: messages, rate-limit
-counters, logs, faults and pending receipts are all cleared.
+counters, logs, faults and pending receipts are all cleared. A call still held by the `latency` fault
+when the reset happens is answered `503` and sends nothing.
 
 ### Faults
 
@@ -218,7 +219,7 @@ parameter answers `422` with code `validation_error`.
 |---|---|---|
 | `outage` | `duration_ms` (required), `mode`: `503` (default) or `hang` | Every API call fails for `duration_ms` after arming. `503` answers at once; `hang` answers nothing and closes the connection when the outage ends. Nothing is processed |
 | `error_rate` | `rate` (required, above 0 and up to 1), `seed` (default 1) | Each API call fails with `500` with probability `rate`, without being processed. The same `seed` fails the same calls in the same order |
-| `latency` | `ms` (required) | Every API call is answered `ms` later |
+| `latency` | `ms` (required) | Every API call is processed and answered `ms` later, even when the caller has already given up: a call that sends a message still sends it, and its receipt is still sent |
 | `drop_response` | `count` (default 1) | The next `count` accepted `POST /messages` send their message and the connection is closed with no answer |
 | `rate_limit` | `count` (default 1), `retry_after_s` (default 2) | The next `count` authenticated `POST /messages` get `429` with `Retry-After` set to `retry_after_s`. Nothing is sent |
 | `callback_duplicate` | `copies` (default 2, at least 2) | Every receipt is delivered `copies` times, each copy with its own retries |
