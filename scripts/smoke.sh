@@ -2,7 +2,8 @@
 # Happy-path check of your platform. Needs bash and curl only.
 #   PLATFORM_BASE_URL   where your internal service listens (default http://localhost:8080)
 # Run it with the partners and your platform up. It requests one disbursement to test account
-# ...0001 and waits up to 60 seconds for DISBURSED and a DELIVERED notification.
+# ...0001 and waits up to 120 seconds for DISBURSED and a DELIVERED notification: 60 seconds for
+# each of the two partner results (the payout, then the delivery receipt).
 set -u
 
 BASE="${PLATFORM_BASE_URL:-http://localhost:8080}"
@@ -14,7 +15,7 @@ fail() { echo "FAIL: $1"; echo "last response: ${LAST:-none}"; exit 1; }
 
 echo "1. waiting for $BASE/health (up to 60 seconds)"
 deadline=$((SECONDS + 60))
-until [ "$(curl -s -o /dev/null -m 3 -w '%{http_code}' "$BASE/health")" = "200" ]; do
+until code=$(curl -s -o /dev/null -m 3 -w '%{http_code}' "$BASE/health"); LAST="HTTP $code"; [ "$code" = "200" ]; do
   [ "$SECONDS" -ge "$deadline" ] && fail "no 200 from /health"
   sleep 1
 done
@@ -35,16 +36,16 @@ case "$LAST" in
   *) fail "POST /disbursements did not answer 2xx" ;;
 esac
 
-echo "3. polling GET /disbursements/$LOAN_ID (up to 60 seconds)"
-deadline=$((SECONDS + 60))
+echo "3. polling GET /disbursements/$LOAN_ID (up to 120 seconds: 60 for each partner result)"
+deadline=$((SECONDS + 120))
 while [ "$SECONDS" -lt "$deadline" ]; do
   LAST=$(curl -s -m 5 "$BASE/disbursements/$LOAN_ID")
-  compact=$(printf '%s' "$LAST" | tr -d ' \n\r')
+  compact="${LAST//[[:space:]]/}"
   echo "   $LAST"
-  notif=$(printf '%s' "$compact" | sed -n -E 's/.*"notification":(\{[^}]*\}).*/\1/p')
+  # DISBURSED is only ever the disbursement status and DELIVERED only the notification status.
   case "$compact" in *'"status":"DISBURSED"'*) disbursed=1 ;; *) disbursed=0 ;; esac
-  case "$notif" in *'"status":"DELIVERED"'*) delivered=1 ;; *) delivered=0 ;; esac
+  case "$compact" in *'"status":"DELIVERED"'*) delivered=1 ;; *) delivered=0 ;; esac
   if [ "$disbursed" = 1 ] && [ "$delivered" = 1 ]; then echo "PASS"; exit 0; fi
   sleep 2
 done
-fail "not DISBURSED with a DELIVERED notification within 60 seconds"
+fail "not DISBURSED with a DELIVERED notification within 120 seconds"

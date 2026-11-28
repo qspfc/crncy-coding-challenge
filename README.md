@@ -43,12 +43,13 @@ flowchart TB
   with their OpenAPI files in `docs/providers/openapi/`. Everything the partners do is described there,
   including the sandbox controls you can use to make them fail.
 - `scripts/smoke.sh` is a happy-path check of your platform (it needs bash and curl): it requests one
-  disbursement and waits until the money is paid out and the customer has the message. It prints
-  `PASS` or `FAIL`, and uses `http://localhost:8080` unless `PLATFORM_BASE_URL` says otherwise.
+  disbursement and waits until the money is paid out and the customer has the message (up to two
+  minutes: 60 seconds for each partner result). It prints `PASS` or `FAIL`, and uses
+  `http://localhost:8080` unless `PLATFORM_BASE_URL` says otherwise.
 
-NorthBank sends webhooks to the URL in `NORTHBANK_WEBHOOK_URL`, set in `docker-compose.yml` (put your
-own value in your shell or in a `.env` file next to it). Pingly sends each delivery receipt to the
-`callback_url` of the message.
+NorthBank sends webhooks to the URL in `NORTHBANK_WEBHOOK_URL`, set in `docker-compose.yml`. If your
+service listens somewhere else, change the default in that file to your service's URL, so a fresh clone
+works with no extra step. Pingly sends each delivery receipt to the `callback_url` of the message.
 
 The simplest setup is to run your services in the compose file, where the partners reach them by
 service name. `host.docker.internal` only helps when Docker can reach ports opened on your machine;
