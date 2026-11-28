@@ -78,6 +78,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/OAuthError" }
               example: { error: invalid_client, error_description: Unknown client or wrong secret }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/payouts:
     post:
