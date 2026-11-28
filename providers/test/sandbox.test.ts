@@ -1,5 +1,7 @@
 import { createHmac } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Sandbox, type Ctx } from "../src/sandbox.js";
 import {
   NB,
   PG,
@@ -64,18 +66,29 @@ describe("logs", () => {
     expect(log[0].attempts[0]).toMatchObject({ status: 200, headers: { "X-NorthBank-Signature": expect.any(String) } });
   });
 
-  it("sends callbacks only after the response of the request that caused them", async () => {
-    await arm(bank.base, { kind: "callback_forged" }); // the forged callback is sent right away
-    let answered = false;
-    const seenBeforeAnswer: boolean[] = [];
-    hooks.reply(() => {
-      seenBeforeAnswer.push(!answered);
-      return 200;
+  describe("afterResponse", () => {
+    const sandbox = () => new Sandbox("northbank", fast, (code, message) => ({ code, message }));
+    const ctxWith = (outgoing: EventEmitter) => ({ env: { outgoing } }) as unknown as Ctx;
+
+    it("runs the work only once the response is closed", () => {
+      const outgoing = new EventEmitter();
+      let runs = 0;
+      sandbox().afterResponse(ctxWith(outgoing), () => runs++);
+      expect(runs).toBe(0);
+      outgoing.emit("close");
+      outgoing.emit("close");
+      expect(runs).toBe(1);
     });
-    await createPayout();
-    answered = true;
-    await waitFor(() => hooks.calls.length === 3);
-    expect(seenBeforeAnswer).toEqual([false, false, false]);
+
+    it("still runs the work, once, when the caller already gave up", async () => {
+      const outgoing = Object.assign(new EventEmitter(), { destroyed: true }); // close has already fired
+      let runs = 0;
+      sandbox().afterResponse(ctxWith(outgoing), () => runs++);
+      expect(runs).toBe(0); // never inside the handler
+      await waitFor(() => runs === 1, 500);
+      outgoing.emit("close");
+      expect(runs).toBe(1);
+    });
   });
 });
 
@@ -132,6 +145,23 @@ describe("faults", () => {
     const started = Date.now();
     expect((await createPayout()).status).toBe(202);
     expect(Date.now() - started).toBeGreaterThanOrEqual(145);
+  });
+
+  it("latency longer than the caller's timeout: the payout is still processed to its final state", async () => {
+    await arm(bank.base, { kind: "latency", ms: 300 });
+    const signal = AbortSignal.timeout(50);
+    await expect(fetch(`${bank.base}/v1/payouts`, { ...json(payoutBody(), auth), signal })).rejects.toThrow();
+    await waitFor(() => hooks.calls.length === 2, 2000);
+    expect(hooks.calls.map((c) => c.body.type)).toEqual(["payout.processing", "payout.settled"]);
+    expect((await getJson(`${bank.base}/v1/payouts?reference=loan-1`, auth)).data[0].status).toBe("SETTLED");
+  });
+
+  it("latency longer than the caller's timeout on Pingly: the message is still sent and receipted", async () => {
+    await arm(pingly.base, { kind: "latency", ms: 300 });
+    const signal = AbortSignal.timeout(50);
+    await expect(fetch(`${pingly.base}/messages`, { ...json(messageBody(hooks.url), key), signal })).rejects.toThrow();
+    const call = await waitFor(() => hooks.calls[0], 2000);
+    expect(call.body).toMatchObject({ status: "delivered" });
   });
 
   it("drop_response: the payout is created and its webhooks sent, but the caller gets no answer", async () => {
@@ -248,5 +278,29 @@ describe("reset", () => {
     expect(fresh.id).not.toBe(payout.id); // the key is forgotten too
     await sleep(fast.finalMs + 100);
     expect(hooks.calls.every((c) => c.body.data.payout.id === fresh.id)).toBe(true);
+  });
+
+  it("stops a callback_reorder batch that is being sent: nothing from before the reset arrives after it", async () => {
+    await arm(bank.base, { kind: "callback_reorder", window_ms: 200 });
+    hooks.reply(() => ({ status: 200, delayMs: 150 }));
+    await createPayout();
+    await waitFor(() => hooks.calls.length === 1, 2000); // the batch is sending its first callback
+    await fetch(`${bank.base}/_sandbox/reset`, { method: "POST" });
+    await sleep(400);
+    expect(hooks.calls).toHaveLength(1);
+    expect((await getJson(`${bank.base}/_sandbox/callbacks`)).data).toEqual([]);
+  });
+
+  it("a call still waiting in latency when the sandbox is reset gets 503 and creates nothing", async () => {
+    await arm(pingly.base, { kind: "latency", ms: 200 });
+    const pending = fetch(`${pingly.base}/messages`, json(messageBody(hooks.url), key));
+    await sleep(50);
+    await fetch(`${pingly.base}/_sandbox/reset`, { method: "POST" });
+    const res = await pending;
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ errors: [{ code: "service_unavailable" }] });
+    await sleep(fast.receiptMs + 100);
+    expect(hooks.calls).toHaveLength(0);
+    expect((await getJson(`${pingly.base}/_sandbox/requests`)).data).toEqual([]);
   });
 });

@@ -154,9 +154,12 @@ export class Sandbox {
   /** Runs fn once the HTTP response of this request has been sent (or the connection closed). */
   afterResponse(c: Ctx, fn: () => void) {
     const generation = this.generation;
-    c.env.outgoing.once("close", () => {
+    const run = () => {
       if (generation === this.generation) fn();
-    });
+    };
+    // The caller already gave up (e.g. while the latency fault held the call): close has fired.
+    if (c.env.outgoing.destroyed) setImmediate(run);
+    else c.env.outgoing.once("close", run);
   }
 
   /** Closes the connection without an answer. The caller has already processed the request. */
@@ -215,10 +218,14 @@ export class Sandbox {
     rec.state = "held";
     this.held.push({ rec, sign });
     if (this.held.length > 1) return;
+    const generation = this.generation;
     this.schedule(windowMs, async () => {
       const batch = this.held.reverse();
       this.held = [];
-      for (const { rec, sign } of batch) await this.attempt(rec, sign, 0);
+      for (const { rec, sign } of batch) {
+        if (generation !== this.generation) break; // reset while the batch was being sent
+        await this.attempt(rec, sign, 0);
+      }
     });
   }
 
@@ -257,6 +264,7 @@ export class Sandbox {
   middleware: MiddlewareHandler<Env> = async (c, next) => {
     const path = new URL(c.req.url).pathname;
     if (path === "/health" || path.startsWith("/_sandbox")) return next();
+    const generation = this.generation;
 
     const raw = await c.req.text();
     c.set("rawBody", raw);
@@ -273,6 +281,10 @@ export class Sandbox {
     this.requests.push(entry);
 
     let res = await this.requestFaults(c);
+    if (!res && generation !== this.generation) {
+      // Reset while the call waited (latency): it must not create anything in the fresh state.
+      return c.json(this.error("service_unavailable", "The service is temporarily unavailable"), 503);
+    }
     if (!res) {
       await next();
       res = c.res;
