@@ -56,7 +56,9 @@ sends each delivery receipt to the `callback_url` of the message.
 3. The internal service and the integration services communicate asynchronously. A broker (Redpanda,
    Kafka API) is already in the compose file; replacing it is allowed.
 4. Any of your services can be restarted at any time without losing or repeating work.
-5. One loan is paid out at most once, and the customer hears about each final outcome exactly once.
+5. One loan is paid out at most once. The customer hears about each final outcome once: never twice
+   when Pingly answered, and never silently left out. Pingly has no idempotency, so a send whose answer
+   is lost (see its Timeouts section) is a real dilemma; your notes say how your platform handles it.
 6. Once the partners are able to deliver a result, the platform reflects it within 60 seconds.
 7. The payout's `reference` at NorthBank is the `loan_id`, and every Pingly message carries
    `variables.loan_id`. This is how anyone, including us, traces a loan across the partners.
