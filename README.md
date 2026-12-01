@@ -114,8 +114,8 @@ is up to you.
 
 An invalid body is answered `400` or `422`, and nothing is stored or sent, even when its `loan_id` is
 already known. Invalid means a field of the example above is missing or has the wrong type, `loan_id`
-is empty or longer than 64 characters (NorthBank's limit for `reference`), or `amount_minor` is not a
-positive integer up to `1000000000000` (10^12).
+is empty, blank or longer than 64 characters (NorthBank's limit for `reference`), or `amount_minor` is
+not a positive integer up to `1000000000000` (10^12).
 
 **`GET /disbursements/{loan_id}`** answers `200` with the current state, or `404` for a `loan_id` the
 platform does not know. Extra fields are allowed.
@@ -214,8 +214,9 @@ an expected number of hours.
    history; do not squash or rewrite the commits you started from.
 3. When you are done, share your repository with the account named in the message that delivered the
    challenge, or reply to that message with a zip that includes the `.git` folder. Make it from a fresh
-   clone, so local files such as `.env` stay out: `git clone <your repository> submission`, then
-   `zip -r submission.zip submission`. (`git archive` leaves `.git` out.)
+   clone in a folder outside your working copy, so local files such as `.env` stay out:
+   `git clone <your repository> submission`, then `zip -r submission.zip submission`. (`git archive`
+   leaves `.git` out.)
 
 Before you hand in, check that `docker compose up` works from a fresh clone of your repository.
 
