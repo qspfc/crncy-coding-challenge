@@ -39,11 +39,23 @@ esac
 # Sets TOP_STATUS to the body's top-level "status" and NOTIFICATION_STATUS to the "status" of its
 # top-level "notification" object, each empty when absent. Whitespace is ignored. It folds the
 # innermost object or array into a @n@ placeholder until none is left, so a key is only read at its
-# own level. Assumes no string value in the body contains { } [ or ].
+# own level. Brackets inside string values are masked first, so they never count as structure.
 read_statuses() {
-  local s="${1//[[:space:]]/}" top note groups=()
+  local raw="${1//[[:space:]]/}" s="" c i in_str=0 esc=0 top note groups=()
   local re='^(.*)([{[][^][{}]*[]}])(.*)$'
   TOP_STATUS="" NOTIFICATION_STATUS=""
+  for ((i = 0; i < ${#raw}; i++)); do
+    c="${raw:i:1}"
+    if ((in_str)); then
+      if ((esc)); then esc=0
+      elif [ "$c" = '\' ]; then esc=1
+      elif [ "$c" = '"' ]; then in_str=0
+      else case "$c" in '{'|'}'|'['|']') c='_' ;; esac
+      fi
+    elif [ "$c" = '"' ]; then in_str=1
+    fi
+    s+="$c"
+  done
   while [[ $s =~ $re ]]; do
     groups+=("${BASH_REMATCH[2]}")
     s="${BASH_REMATCH[1]}@$((${#groups[@]} - 1))@${BASH_REMATCH[3]}"
