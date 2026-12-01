@@ -36,16 +36,41 @@ case "$LAST" in
   *) fail "POST /disbursements did not answer 2xx" ;;
 esac
 
+# Sets TOP_STATUS to the body's top-level "status" and NOTIFICATION_STATUS to the "status" of its
+# top-level "notification" object, each empty when absent. Whitespace is ignored. It folds the
+# innermost object or array into a @n@ placeholder until none is left, so a key is only read at its
+# own level. Assumes no string value in the body contains { } [ or ].
+read_statuses() {
+  local s="${1//[[:space:]]/}" top note groups=()
+  local re='^(.*)([{[][^][{}]*[]}])(.*)$'
+  TOP_STATUS="" NOTIFICATION_STATUS=""
+  while [[ $s =~ $re ]]; do
+    groups+=("${BASH_REMATCH[2]}")
+    s="${BASH_REMATCH[1]}@$((${#groups[@]} - 1))@${BASH_REMATCH[3]}"
+  done
+  [[ $s =~ ^@([0-9]+)@$ ]] || return 0
+  top="${groups[${BASH_REMATCH[1]}]}"
+  [[ $top =~ [{,]\"status\":\"([^\"]*)\" ]] && TOP_STATUS="${BASH_REMATCH[1]}"
+  [[ $top =~ [{,]\"notification\":@([0-9]+)@ ]] || return 0
+  note="${groups[${BASH_REMATCH[1]}]}"
+  [[ $note =~ [{,]\"status\":\"([^\"]*)\" ]] && NOTIFICATION_STATUS="${BASH_REMATCH[1]}"
+  return 0
+}
+
 echo "3. polling GET /disbursements/$LOAN_ID (up to 120 seconds: 60 for each partner result)"
 deadline=$((SECONDS + 120))
 while [ "$SECONDS" -lt "$deadline" ]; do
-  LAST=$(curl -s -m 5 "$BASE/disbursements/$LOAN_ID")
-  compact="${LAST//[[:space:]]/}"
+  response=$(curl -s -m 5 -w $'\n%{http_code}' "$BASE/disbursements/$LOAN_ID")
+  code="${response##*$'\n'}"
+  body="${response%$'\n'*}"
+  LAST="$body [HTTP $code]"
   echo "   $LAST"
-  # DISBURSED is only ever the disbursement status and DELIVERED only the notification status.
-  case "$compact" in *'"status":"DISBURSED"'*) disbursed=1 ;; *) disbursed=0 ;; esac
-  case "$compact" in *'"status":"DELIVERED"'*) delivered=1 ;; *) delivered=0 ;; esac
-  if [ "$disbursed" = 1 ] && [ "$delivered" = 1 ]; then echo "PASS"; exit 0; fi
+  if [ "$code" = "200" ]; then
+    read_statuses "$body"
+    if [ "$TOP_STATUS" = "DISBURSED" ] && [ "$NOTIFICATION_STATUS" = "DELIVERED" ]; then
+      echo "PASS"; exit 0
+    fi
+  fi
   sleep 2
 done
 fail "not DISBURSED with a DELIVERED notification within 120 seconds"
