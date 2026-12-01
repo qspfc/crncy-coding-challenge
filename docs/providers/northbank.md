@@ -82,7 +82,7 @@ it expires. Any call made with a missing, unknown or expired token answers `401`
 |---|---|---|
 | `reference` | Required, 1 to 64 characters | Your identifier for the payout. NorthBank stores it and lets you search by it; it does not check that it is unique |
 | `amount_minor` | Required, positive integer | Amount in minor units: `125000` is 1,250.00 |
-| `currency` | Required, ISO 4217 code in capitals | For example `BZD` |
+| `currency` | Required, three capital letters | ISO 4217 code, for example `BZD`. The sandbox checks the format only, not the ISO 4217 list |
 | `beneficiary.name` | Required, non-empty | Account holder |
 | `beneficiary.account_number` | Required, non-empty | Account that receives the money |
 | `beneficiary.bank_code` | Required, non-empty | Bank of that account |
@@ -212,8 +212,8 @@ Answer with any `2xx` within 5 seconds. Delivery works like this:
 
 ## Errors
 
-API errors have this shape (the token endpoint uses the OAuth shape shown in
-[Authentication](#authentication)):
+API errors have this shape. The token endpoint answers a bad grant type or wrong credentials in the
+OAuth shape shown in [Authentication](#authentication), and its `500` and `503` in this shape:
 
 ```json
 {"error":{"code":"validation_error","message":"The payout request is invalid","details":[{"field":"amount_minor","issue":"required, positive integer in minor units"},{"field":"currency","issue":"required, ISO 4217 code such as BZD"}]}}

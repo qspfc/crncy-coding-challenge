@@ -7,10 +7,12 @@ This folder is where the record of your work with AI goes. Commit it with your c
 - `prompts.jsonl`: written automatically by the Claude Code hook in `.claude/settings.json`. One
   line per prompt you submit, with a UTC timestamp and the full hook input (your prompt word for
   word, the session id and the folder). Nothing is sent anywhere; the file stays in your repository.
+  To turn the hook off, delete `.claude/settings.json`.
 - `raw/`: the session transcripts, copied by `scripts/collect-ai-sessions.sh`.
 - Anything you export by hand from a tool the script does not cover, also in `raw/`.
 
-`AI_LOG.md` is separate: your agent keeps it at the repository root, as `AGENTS.md` asks.
+`AI_LOG.md` is separate: your agent keeps it at the repository root, as `AGENTS.md` asks. If your tool
+does not read `AGENTS.md` (web chat, some IDE modes), write those entries yourself.
 
 ## How to collect
 
@@ -34,7 +36,8 @@ It copies what it finds for Claude Code and Codex CLI, and prints the steps for 
   it, keep only the conversations about this challenge. Where you cannot find an export option, check
   your tool's documentation or copy the conversation into a text file.
 
-If a tool of yours exports nothing, say so in one line at the bottom of this file.
+If a tool of yours exports nothing, say so in one line at the bottom of this file. If you used little
+or no AI, say that there in one line too.
 
 ## Keep it honest
 
