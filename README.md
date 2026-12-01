@@ -63,8 +63,8 @@ that is not the case everywhere, for example when Docker runs on Windows and you
 
 ## The rules
 
-1. Everything starts with `docker compose up` from a fresh clone. No manual step. The platform is up in
-   about two minutes on a normal machine.
+1. Everything starts with `docker compose up` from a fresh clone. No manual step. Once the images are
+   built, the platform is up in about two minutes on a normal machine.
 2. Three deployables: one internal service (owns the state, exposes the contract below, never calls a
    partner) and one integration service per partner (the only code that talks to that partner).
 3. The internal service and the integration services communicate asynchronously. A broker (Redpanda,
@@ -94,8 +94,9 @@ The internal service listens on `http://localhost:8080`. Three endpoints, nothin
 **`GET /health`** answers `200` once the platform can take requests.
 
 **`POST /disbursements`** asks the platform to pay out a loan. It answers `2xx` as soon as the request
-is accepted, without waiting for the bank. It answers `409` for any `loan_id` it has already accepted,
-including two requests for the same loan at the same time and an identical replay. The response body
+is accepted, without waiting for the bank. It answers `409` for any `loan_id` it has already accepted:
+when two requests for the same loan arrive together, one is accepted and the other gets `409`, and an
+identical replay gets `409` too. The response body
 is up to you.
 
 ```json
@@ -213,7 +214,7 @@ an expected number of hours.
 3. When you are done, share your repository with the account named in the message that delivered the
    challenge, or reply to that message with a zip of your working copy that includes the `.git` folder.
    `git archive` leaves `.git` out; this command, run from the repository root, keeps it:
-   `zip -r ../submission.zip . -x 'node_modules/*'`.
+   `zip -r ../submission.zip . -x '*node_modules/*'`.
 
 Before you hand in, check that `docker compose up` works from a fresh clone of your repository.
 
