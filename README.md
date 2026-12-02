@@ -71,10 +71,11 @@ that is not the case everywhere, for example when Docker runs on Windows and you
    Kafka API) is already in the compose file; replacing it is allowed.
 4. Any of your services can be restarted at any time without losing or repeating work. After a restart,
    `GET /health` answers `200` again within 60 seconds.
-5. One loan is paid out at most once. The customer gets one message per final outcome: once Pingly has
-   accepted a send (`202`) it is never sent again, and no notification is silently dropped. Pingly has
-   no idempotency, so a send whose answer is lost (see its Timeouts section) is a real dilemma; a short
-   note in your README says how your platform handles it.
+5. One loan is paid out at most once. The customer gets one message per final outcome: once the
+   platform has seen Pingly accept a send (`202`) it is never sent again, and no notification is
+   silently dropped. Pingly has no idempotency, so a send whose answer is lost (see its Timeouts
+   section) is a real dilemma with no single right answer; a short note in your README says how your
+   platform handles it, which risk that takes and why.
 6. The platform reflects a partner's result within 60 seconds of the later of two moments: the partner
    can deliver the result, and the partner can be asked for it. A lost webhook or receipt does not stop
    the clock.

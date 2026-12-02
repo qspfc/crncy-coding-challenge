@@ -38,8 +38,9 @@ about (in `raw/other-tools/`), and prints the steps for the rest.
   `AI_LOG.md`. When it gives the hook the path of its transcript, the script copies it into
   `raw/other-tools/`. If nothing lands there, share or copy each chat about this challenge into a
   text file in `raw/`.
-- **Devin** (Desktop, formerly Windsurf, and the CLI) reads `AGENTS.md` too. It has no export: copy
-  each conversation about this challenge into a text file in `raw/`.
+- **Devin** (Desktop, formerly Windsurf, and the CLI) reads `AGENTS.md` too. When the CLI gives the
+  hook the path of its transcript, the script copies it into `raw/other-tools/`. Devin has no export,
+  so if nothing lands there, copy each conversation about this challenge into a text file in `raw/`.
 - **Other tools** (Copilot Chat, ChatGPT, Claude on the web): save the conversations about
   this challenge in `raw/`, with the tool's export option or by copying each conversation into a text
   file. VS Code can export a chat as JSON. ChatGPT and Claude on the web can also export your account
