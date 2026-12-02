@@ -213,7 +213,8 @@ expected number of hours.
 2. Push the clone to a private repository of your own and work there. Commit as you go, on top of our
    history; do not squash or rewrite the commits you started from.
 3. When you are done, email [emartim@crncy-group.com](mailto:emartim@crncy-group.com) with one of:
-   - the link to your repository, after giving the GitHub account `erickmartim` read access to it;
+   - the link to your repository, after giving the GitHub accounts `erickmartim` and `MarceloCFerraz`
+     read access to it;
    - a zip that includes the `.git` folder. Make it from a fresh clone in a folder outside your working
      copy, so local files such as `.env` stay out: `git clone <your repository> submission`, then
      `zip -r submission.zip submission`. (`git archive` leaves `.git` out.) If the zip is too large to
