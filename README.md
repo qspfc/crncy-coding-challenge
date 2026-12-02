@@ -202,14 +202,14 @@ Read what was collected and remove any secret before you commit, but do not remo
 
 ## Time
 
-You have one week from the day you get access to this repository to hand in your work; we do not set
-an expected number of hours.
+You have one week from the day you receive the challenge to hand in your work; we do not set an
+expected number of hours.
 
 ## How to submit
 
 1. Clone this repository with `git clone`. Do not use "Download ZIP": we check that your work sits on
    top of our released commit, and a download has no history. Do not fork it on GitHub either: a fork
-   of a private repository disappears when your access to it ends.
+   of a public repository is public too, and your work should stay private.
 2. Push the clone to a private repository of your own and work there. Commit as you go, on top of our
    history; do not squash or rewrite the commits you started from.
 3. When you are done, email [emartim@crncy-group.com](mailto:emartim@crncy-group.com) with one of:
