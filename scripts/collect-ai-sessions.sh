@@ -57,19 +57,26 @@ fi
 # copy is named after a checksum of its path, so two transcripts with the same file name both survive.
 plog="$root/ai-sessions/prompts.jsonl"
 if [ -f "$plog" ]; then
-  sed -n 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$plog" |
-    sed -e 's|\\/|/|g' -e 's|\\\\|\\|g' | sort -u | while IFS= read -r f; do
-    # A path written with JSON escapes this script does not decode (\u00e7, \") cannot be read here.
-    case "$f" in *\\u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]*|*\\) echo "unread $f"; continue ;; esac
+  # "<line> <path as written in JSON>", one per distinct path, with the line of prompts.jsonl it came from.
+  grep -n '"transcript_path"' "$plog" |
+    sed -n 's/^\([0-9]*\):.*"transcript_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1 \2/p' |
+    sort -u -k2 | while IFS=' ' read -r n raw; do
+    # The script decodes only "\\" and "\/". Any other JSON escape (\u00e7, \t, or \" which also cuts
+    # the path short) means the path cannot be read here. Checked on the raw text with those two removed,
+    # so C:\\Users\\u1234 is a folder, not an escape.
+    case "$(printf '%s' "$raw" | sed -e 's/\\\\//g' -e 's|\\/||g')" in
+      *\\*) printf 'unread line %s: %s\n' "$n" "$raw"; continue ;;
+    esac
+    f=$(printf '%s' "$raw" | sed -e 's|\\/|/|g' -e 's|\\\\|\\|g')
     command -v cygpath >/dev/null 2>&1 && f=$(cygpath -u "$f")
     case "$f" in "$cbase"/*) continue ;; esac
     if [ -f "$f" ]; then
-      cp "$f" "$out/other-tools/$(printf '%s' "$f" | cksum | cut -d ' ' -f 1)-$(basename "$f")" && echo "x"
+      cp "$f" "$out/other-tools/$(printf '%s' "$f" | cksum | cut -d ' ' -f 1)-$(basename "$f")" && printf 'x %s\n' "$f"
     else
-      echo "missing $f"
+      printf 'missing %s\n' "$f"
     fi
   done > "$out/.other-list"
-  no=$(grep -c '^x$' "$out/.other-list")
+  no=$(sed -n 's/^x //p' "$out/.other-list" | sort -u | wc -l | tr -d ' ')
   missing=$(sed -n 's/^missing //p' "$out/.other-list")
   unread=$(sed -n 's/^unread //p' "$out/.other-list")
   rm -f "$out/.other-list"
@@ -89,7 +96,8 @@ if [ -n "$missing" ]; then
 fi
 if [ -n "$unread" ]; then
   echo "prompts.jsonl names transcripts in a form this script cannot read (escaped characters in the"
-  echo "path). They may still be on this machine: copy them into ai-sessions/raw/ by hand:"
+  echo "path; the line of prompts.jsonl is given). They may still be on this machine: copy them into"
+  echo "ai-sessions/raw/ by hand:"
   printf '%s\n' "$unread" | sed 's/^/  /'
 fi
 if [ "$nx" -eq 0 ] && [ -d "$sdir" ]; then
