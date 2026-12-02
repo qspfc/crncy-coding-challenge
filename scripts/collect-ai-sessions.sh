@@ -5,9 +5,10 @@ set -u
 
 root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "Run this inside the repository." >&2; exit 1; }
 out="$root/ai-sessions/raw"
-mkdir -p "$out/claude-code" "$out/codex" || exit 1
+mkdir -p "$out/claude-code" "$out/codex" "$out/other-tools" || exit 1
 nc=0
 nx=0
+no=0
 
 # Claude Code: ~/.claude/projects/<project folder>/<session>.jsonl, where the folder name is the
 # folder Claude Code was started in, with every character that is not a letter or digit replaced by "-".
@@ -49,8 +50,20 @@ if [ -d "$sdir" ]; then
   rm -f "$out/.codex-count"
 fi
 
-rmdir "$out/claude-code" "$out/codex" 2>/dev/null
-echo "Copied $((nc + nx)) session item(s) into ai-sessions/raw/."
+# Other tools that run the prompt hook (Cursor, Devin) may pass the path of their transcript to it:
+# copy every transcript prompts.jsonl points to, except Claude Code's, already copied above.
+plog="$root/ai-sessions/prompts.jsonl"
+if [ -f "$plog" ]; then
+  sed -n 's/.*"transcript_path":"\([^"]*\)".*/\1/p' "$plog" | sort -u | while IFS= read -r f; do
+    case "$f" in "$cbase"/*) continue ;; esac
+    [ -f "$f" ] && cp "$f" "$out/other-tools/" && echo x
+  done > "$out/.other-count"
+  no=$(($(wc -l < "$out/.other-count")))
+  rm -f "$out/.other-count"
+fi
+
+rmdir "$out/claude-code" "$out/codex" "$out/other-tools" 2>/dev/null
+echo "Copied $((nc + nx + no)) session item(s) into ai-sessions/raw/."
 [ -d "$out" ] && find "$out" -type f | sed "s|^$root/||" | sort
 if [ "$nc" -eq 0 ] && [ -d "$cbase" ]; then
   echo "No Claude Code session of this repository was found in $cbase."
@@ -63,9 +76,11 @@ fi
 
 cat <<'TXT'
 
-Other tools do not leave files this script can find. Save the conversations about this challenge
-yourself and put them in ai-sessions/raw/ (see ai-sessions/README.md):
-  - Cursor: use the chat's own export or copy option; check your version.
+For other tools, save the conversations about this challenge yourself and put them in
+ai-sessions/raw/ (see ai-sessions/README.md):
+  - Cursor (its documentation now calls it Grok Build): if raw/other-tools/ above holds no transcript
+    of yours, share or copy each chat about this challenge into a text file.
+  - Devin (formerly Windsurf): it has no export; copy each conversation into a text file.
   - VS Code with Copilot Chat: export the chat as JSON from the chat.
   - ChatGPT or Claude on the web: copy each conversation about this challenge into a text file.
     The account export (ChatGPT: Settings > Data controls > Export data; Claude: Settings > Privacy >

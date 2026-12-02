@@ -4,10 +4,12 @@ This folder is where the record of your work with AI goes. Commit it with your c
 
 ## What belongs here
 
-- `prompts.jsonl`: written automatically by the Claude Code hook in `.claude/settings.json`. One
-  line per prompt you submit, with a UTC timestamp and the full hook input (your prompt word for
-  word, the session id and the folder). Nothing is sent anywhere; the file stays in your repository.
-  To turn the hook off, delete `.claude/settings.json`.
+- `prompts.jsonl`: written automatically by the hook in `.claude/settings.json`. One line per prompt
+  you submit, with a UTC timestamp and the full hook input (your prompt word for word, the session id
+  and the folder). Claude Code runs the hook, and so do Cursor and Devin, which read Claude Code hooks
+  from that file by default. After your first prompt, check that the file got a line; if it did not,
+  nothing breaks, collect the conversations by hand as below. Nothing is sent anywhere; the file stays
+  in your repository. To turn the hook off, delete `.claude/settings.json`.
 - `raw/`: the session transcripts, copied by `scripts/collect-ai-sessions.sh`.
 - Anything you export by hand from a tool the script does not cover, also in `raw/`.
 
@@ -22,14 +24,21 @@ From the repository, after each working session and once more before you hand in
 sh scripts/collect-ai-sessions.sh
 ```
 
-It copies what it finds for Claude Code and Codex CLI, and prints the steps for the other tools.
+It copies what it finds for Claude Code and Codex CLI, and the transcripts other tools told the hook
+about (in `raw/other-tools/`), and prints the steps for the rest.
 
 - **Claude Code** keeps transcripts in `~/.claude/projects/<project folder>/` (or under
   `CLAUDE_CONFIG_DIR` if you set it) and deletes them after 30 days by default.
 - **Codex CLI** keeps its state under `CODEX_HOME` (default `~/.codex`). The script reads the
   `sessions/` folder there and keeps the sessions that ran in this repository. That folder layout
   is not described in the Codex documentation; it is what recent versions write.
-- **Other tools** (Cursor, Copilot Chat, ChatGPT, Claude on the web): save the conversations about
+- **Cursor** (its documentation now calls it Grok Build) reads `AGENTS.md`, so your agent keeps
+  `AI_LOG.md`. When it gives the hook the path of its transcript, the script copies it into
+  `raw/other-tools/`. If nothing lands there, share or copy each chat about this challenge into a
+  text file in `raw/`.
+- **Devin** (formerly Windsurf) reads `AGENTS.md` too. It has no export: copy each conversation about
+  this challenge into a text file in `raw/`.
+- **Other tools** (Copilot Chat, ChatGPT, Claude on the web): save the conversations about
   this challenge in `raw/`, with the tool's export option or by copying each conversation into a text
   file. VS Code can export a chat as JSON. ChatGPT and Claude on the web can also export your account
   data from their settings, but that export holds every conversation you have ever had: if you use
@@ -46,4 +55,4 @@ or no AI, say that there in one line too.
 - Before committing, read what was collected and remove any secret (keys, tokens, passwords).
   Removing a secret is fine. Removing messages, sessions or files about this challenge is not.
   Running the script again replaces the copies you edited, so check again after your last run.
-- The hook only sees prompts typed in Claude Code. The transcripts are the fuller record.
+- The hook only sees prompts typed in a tool that runs it. The transcripts are the fuller record.
