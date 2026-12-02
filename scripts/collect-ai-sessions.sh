@@ -10,6 +10,7 @@ nc=0
 nx=0
 no=0
 missing=
+unread=
 
 # Claude Code: ~/.claude/projects/<project folder>/<session>.jsonl, where the folder name is the
 # folder Claude Code was started in, with every character that is not a letter or digit replaced by "-".
@@ -58,6 +59,8 @@ plog="$root/ai-sessions/prompts.jsonl"
 if [ -f "$plog" ]; then
   sed -n 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$plog" |
     sed -e 's|\\/|/|g' -e 's|\\\\|\\|g' | sort -u | while IFS= read -r f; do
+    # A path written with JSON escapes this script does not decode (\u00e7, \") cannot be read here.
+    case "$f" in *\\u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]*|*\\) echo "unread $f"; continue ;; esac
     command -v cygpath >/dev/null 2>&1 && f=$(cygpath -u "$f")
     case "$f" in "$cbase"/*) continue ;; esac
     if [ -f "$f" ]; then
@@ -68,6 +71,7 @@ if [ -f "$plog" ]; then
   done > "$out/.other-list"
   no=$(grep -c '^x$' "$out/.other-list")
   missing=$(sed -n 's/^missing //p' "$out/.other-list")
+  unread=$(sed -n 's/^unread //p' "$out/.other-list")
   rm -f "$out/.other-list"
 fi
 
@@ -82,6 +86,11 @@ if [ -n "$missing" ]; then
   echo "prompts.jsonl points to transcripts that are no longer on this machine (copy them by hand if"
   echo "they held this challenge, or say in ai-sessions/README.md that they are gone):"
   printf '%s\n' "$missing" | sed 's/^/  /'
+fi
+if [ -n "$unread" ]; then
+  echo "prompts.jsonl names transcripts in a form this script cannot read (escaped characters in the"
+  echo "path). They may still be on this machine: copy them into ai-sessions/raw/ by hand:"
+  printf '%s\n' "$unread" | sed 's/^/  /'
 fi
 if [ "$nx" -eq 0 ] && [ -d "$sdir" ]; then
   echo "No Codex CLI session of this repository was found in $sdir."
