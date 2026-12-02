@@ -212,11 +212,12 @@ an expected number of hours.
    of a private repository disappears when your access to it ends.
 2. Push the clone to a private repository of your own and work there. Commit as you go, on top of our
    history; do not squash or rewrite the commits you started from.
-3. When you are done, share your repository with the account named in the message that delivered the
-   challenge, or reply to that message with a zip that includes the `.git` folder. Make it from a fresh
-   clone in a folder outside your working copy, so local files such as `.env` stay out:
-   `git clone <your repository> submission`, then `zip -r submission.zip submission`. (`git archive`
-   leaves `.git` out.)
+3. When you are done, email [emartim@crncy-group.com](mailto:emartim@crncy-group.com) with one of:
+   - the link to your repository, after giving the GitHub account `erickmartim` read access to it;
+   - a zip that includes the `.git` folder. Make it from a fresh clone in a folder outside your working
+     copy, so local files such as `.env` stay out: `git clone <your repository> submission`, then
+     `zip -r submission.zip submission`. (`git archive` leaves `.git` out.) If the zip is too large to
+     attach, send a link to download it.
 
 Before you hand in, check that `docker compose up` works from a fresh clone of your repository.
 
@@ -226,5 +227,5 @@ We review your submission and reply with the outcome.
 
 ## Questions
 
-Ask by replying to the message that delivered the challenge. Asking is welcome and never counts
-against anyone.
+Ask by email to [emartim@crncy-group.com](mailto:emartim@crncy-group.com) or by replying to the message that
+delivered the challenge. Asking is welcome and never counts against anyone.
