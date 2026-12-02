@@ -193,9 +193,10 @@ less.
 ### Capturing your sessions
 
 Run `sh scripts/collect-ai-sessions.sh` after each working session and before you hand in. It copies
-your Claude Code and Codex CLI transcripts into `ai-sessions/raw/` and lists the steps for other tools.
-If you use Claude Code, a hook in `.claude/settings.json` also records every prompt you type, word for
-word and with the local path of your project, in `ai-sessions/prompts.jsonl`. If you prefer to hand
+your Claude Code and Codex CLI transcripts into `ai-sessions/raw/`, and Cursor's when the hook below
+learns where they are, and lists the steps for other tools. If you use Claude Code, Cursor or Devin, a
+hook in `.claude/settings.json` also records every prompt you type, word for word and with the local
+path of your project, in `ai-sessions/prompts.jsonl`. If you prefer to hand
 in your transcripts another way, delete `.claude/settings.json` to turn it off.
 Read what was collected and remove any secret before you commit, but do not remove content.
 [`ai-sessions/README.md`](ai-sessions/README.md) has the details.
